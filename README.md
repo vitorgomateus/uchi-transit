@@ -58,6 +58,7 @@ The `stops/` folder has full stop tables (sourced from public GTFS feeds) for ea
 - No CORS — requires the same Cloudflare Worker proxy as CTA (`worker.js`). Add `gtfspublic.metrarr.com` to the worker's allowlist (one line, already included in the repo's `worker.js`).
 - Requires a free API key from [metra.com/metra-gtfs-api](https://metra.com/metra-gtfs-api) — license requires a non-affiliation disclaimer (see above) and routing data through a developer-owned proxy (satisfied by `worker.js`).
 - Format: binary GTFS-RT protobuf — same `FeedMessage` schema as Passio
+- **504s:** Metra's server sometimes times out. The app retries once, and if that fails keeps showing the last good feed for up to 5 minutes (ETAs come from absolute arrival times, so they stay correct). The Debug block notes when it's showing an older feed.
 - **Direction filtering** via `destination_stop_id`: checks whether the destination stop appears *after* the target stop in each trip's remaining stops. No static GTFS lookup needed.
 - Stop IDs: see [stops/metra-electric.md](stops/metra-electric.md)
 
@@ -233,6 +234,7 @@ Tab types:
 
 ### Resolved
 
+- **Tab from the search box left the page** — the bottom bar came last in the page, so Tab after a search went to the browser. Fixed: the bar comes before `<main>` in the HTML (it's still fixed to the bottom on screen), so Tab goes search → Search → Refresh → saved stops → results.
 - **Canceled CTA buses shown as arriving** — Bus Tracker v2 has no cancellation data. Fixed: moved to v3 (same key), whose predictions carry `dyn`. Rows and stop cards hide buses marked canceled, expressed (drop-off only) or invalidated, and their trips don't come back as timetable times. Stop search uses v3's direction `id`.
 - **Route 192 showing one ETA or none (Dec 2026)** — `schedules.json` covered service only through Nov 30, so the timetable fallback was empty and only live predictions (about 30 min ahead) showed. Fixed: rebuilt the file, and a weekly GitHub Action now rebuilds it. `tools/build-schedules.py` also sends a User-Agent, since CTA's server returns 403 to urllib's default.
 

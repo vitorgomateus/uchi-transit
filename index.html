@@ -381,8 +381,7 @@
     </div>
     <nav id="tabs" role="tablist" aria-label="Transit tabs"></nav>
   </header>
-  <main id="content"></main>
-  <div id="sr-status" class="visually-hidden" role="status"></div>
+  <!-- Before <main> so Tab goes from the search into the results; it is fixed to the bottom visually -->
   <div id="bottom-bar">
     <form id="search-form" role="search" onsubmit="event.preventDefault(); doStop()">
       <label for="stop-inp" class="visually-hidden">CTA stop or route</label>
@@ -399,6 +398,8 @@
       <span id="refresh-cd" aria-hidden="true"></span>
     </div>
   </div>
+  <main id="content"></main>
+  <div id="sr-status" class="visually-hidden" role="status"></div>
 </div>
 
 <script src="protobuf.min.js"></script>
@@ -468,6 +469,7 @@ let cdTimer          = null;
 let rfTimer          = null;
 let lastPassio       = null;
 let lastMetra        = null;
+let lastMetraAt      = 0;    // when lastMetra was fetched; reused for a few minutes if Metra times out
 let _pendingStopSave = null;
 let _stopQuery       = null; // {stop, line} of the stop card on screen; refresh re-fetches it
 let _stopSeq         = 0;    // bumped per lookup so a slow response can't overwrite a newer one
@@ -766,7 +768,9 @@ async function fetchMetraFeed() {
     throw new Error('Metra requires a CORS proxy — add the Proxy URL (worker.js) in the config screen');
   }
   const target = `https://gtfspublic.metrarr.com/gtfs/public/tripupdates?api_token=${encodeURIComponent(cfg.metra_api_key)}`;
-  const res = await fetch(ctaProxy() + encodeURIComponent(target));
+  let res = await fetch(ctaProxy() + encodeURIComponent(target));
+  // Metra's server sometimes times out (504); one retry usually gets through
+  if (res.status >= 500) res = await fetch(ctaProxy() + encodeURIComponent(target));
   if (!res.ok) {
     const body = await res.text().catch(() => '');
     throw new Error(`Metra HTTP ${res.status}${body ? ': ' + body.slice(0, 120) : ''}`);
@@ -1428,8 +1432,14 @@ async function doRefresh(manual = false) {
   if (hasMetra) {
     promises.push(
       fetchMetraFeed()
-        .then(f  => { metraFeed = f; lastMetra = f; appendDebug(`Metra — stops ${metraStopIds.join(', ')}`, buildMetraDebug(f, tab)); })
-        .catch(e => { metraErr = e.message;          appendDebug(`Metra — stops ${metraStopIds.join(', ')}`, e); })
+        .then(f  => { metraFeed = f; lastMetra = f; lastMetraAt = Date.now(); appendDebug(`Metra — stops ${metraStopIds.join(', ')}`, buildMetraDebug(f, tab)); })
+        .catch(e => {
+          // ETAs come from absolute arrival times, so a feed a few minutes old still gives valid minutes
+          const age = Math.round((Date.now() - lastMetraAt) / 1000);
+          if (lastMetra && age < 300) metraFeed = lastMetra;
+          else metraErr = e.message;
+          appendDebug(`Metra — stops ${metraStopIds.join(', ')}${metraFeed ? ` (showing feed from ${age}s ago)` : ''}`, e);
+        })
     );
   }
 
