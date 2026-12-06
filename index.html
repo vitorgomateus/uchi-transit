@@ -473,7 +473,7 @@ let _stopQuery       = null; // {stop, line} of the stop card on screen; refresh
 let _stopSeq         = 0;    // bumped per lookup so a slow response can't overwrite a newer one
 const _stopNames     = new Map(); // stpid → stpnm, from route stop lists and predictions
 
-const isStopTab  = t => t?.type === 'cta-stop' || t?.type === 'cta-spot';
+const isStopTab  = t => t?.type === 'cta-stop';
 const stopTabIdx = () => cfg.tabs.findIndex(isStopTab);
 
 // ── Route icons (inline SVG; files live in img/ for reference) ────────────────
@@ -487,29 +487,7 @@ const ICON_TRAM    = `<svg ${_svgA}><path d="M128 72C128 58.7 138.7 48 152 48L48
 // transit_cfg, so a config can be shared or regenerated without them. At runtime
 // they're merged into cfg, so the rest of the code reads cfg.cta_api_key as before.
 const KEY_FIELDS = { cta_api_key: 'key-cta', metra_api_key: 'key-metra', cta_proxy_url: 'key-proxy' };
-
-function loadKeys() {
-  try { return JSON.parse(localStorage.getItem('transit_keys') || '{}'); } catch { return {}; }
-}
-
-// Moves any key fields out of a parsed config into keys (keys already set win).
-function splitKeys(conf, keys) {
-  let moved = false;
-  for (const f of Object.keys(KEY_FIELDS)) {
-    if (!(f in conf)) continue;
-    const v = conf[f];
-    if (v && !/^YOUR_/.test(v) && !keys[f]) keys[f] = v;
-    delete conf[f];
-    moved = true;
-  }
-  return moved;
-}
-
-function withKeys(conf, keys) {
-  const out = { ...conf };
-  for (const f of Object.keys(KEY_FIELDS)) if (keys[f]) out[f] = keys[f];
-  return out;
-}
+const loadKeys   = () => JSON.parse(localStorage.getItem('transit_keys') || '{}');
 
 function applyConfig() {
   const raw = document.getElementById('cfg-ta').value.trim();
@@ -527,12 +505,9 @@ function applyConfig() {
     const v = document.getElementById(id).value.trim();
     if (v) keys[f] = v;
   }
-  // A pasted config that still has keys in it: use them for empty fields, then drop them
-  splitKeys(parsed, keys);
-
   localStorage.setItem('transit_keys', JSON.stringify(keys));
-  localStorage.setItem('transit_cfg', JSON.stringify(parsed, null, 2));
-  cfg = withKeys(parsed, keys);
+  localStorage.setItem('transit_cfg', raw);
+  cfg = { ...parsed, ...keys };
   startApp();
 }
 
@@ -565,13 +540,6 @@ document.addEventListener('keydown', e => {
 function startApp() {
   document.getElementById('cfg').style.display = 'none';
   document.getElementById('app').style.display = 'flex';
-  // Migrate renamed localStorage keys (one-time)
-  if (!localStorage.getItem('transit_stop') && localStorage.getItem('transit_spot'))
-    localStorage.setItem('transit_stop', localStorage.getItem('transit_spot'));
-  localStorage.removeItem('transit_spot');
-  if (!localStorage.getItem('transit_stops') && localStorage.getItem('transit_spots'))
-    localStorage.setItem('transit_stops', localStorage.getItem('transit_spots'));
-  localStorage.removeItem('transit_spots');
   syncStopFavorites();
   document.getElementById('search-form').hidden = stopTabIdx() === -1;
   buildTabs();
@@ -1036,7 +1004,7 @@ function getSavedStops() {
 
 function syncStopFavorites() {
   const tab  = cfg?.tabs?.find(isStopTab);
-  const favs = (tab?.stop_favorites ?? tab?.spot_favorites ?? [])
+  const favs = (tab?.stop_favorites ?? [])
     .filter(s => s.id).map(s => ({ id: String(s.id), label: s.label || String(s.id) }));
   if (!favs.length) return;
   // Config labels win, so renaming a favorite in the config takes effect for already-saved stops
@@ -1698,11 +1666,10 @@ async function searchRoute(route, { silent = false } = {}) {
       if (!dirs.length) throw new Error('No directions found for route ' + r);
       _routeCacheSet('dirs:' + r, dirs);
     }
-    // v3 gives {id, name}: getstops needs the id, the pill shows the name
-    dirRow.innerHTML = dirs.map(d => {
-      const id = d.id ?? d.dir, name = d.name ?? id;
-      return `<button class="dir-pill" aria-pressed="false" data-dir="${esc(id)}" onclick="selectDir('${esc(r)}','${esc(id)}')">${esc(name)}</button>`;
-    }).join('');
+    // getstops needs the direction id; the pill shows the name
+    dirRow.innerHTML = dirs.map(d =>
+      `<button class="dir-pill" aria-pressed="false" data-dir="${esc(d.id)}" onclick="selectDir('${esc(r)}','${esc(d.id)}')">${esc(d.name)}</button>`
+    ).join('');
     dirRow.hidden = false;
     return true;
   } catch (e) {
@@ -1829,13 +1796,7 @@ if (window.visualViewport) {
 try {
   const saved = localStorage.getItem('transit_cfg');
   if (saved) {
-    const conf = JSON.parse(saved), keys = loadKeys();
-    // One-time migration: configs saved before transit_keys had the keys inline
-    if (splitKeys(conf, keys)) {
-      localStorage.setItem('transit_keys', JSON.stringify(keys));
-      localStorage.setItem('transit_cfg', JSON.stringify(conf, null, 2));
-    }
-    cfg = withKeys(conf, keys);
+    cfg = { ...JSON.parse(saved), ...loadKeys() };
     startApp();
   }
 } catch {
