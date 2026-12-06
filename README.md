@@ -3,7 +3,7 @@
 Personal transit tracker for UChicago commute. Single-file HTML app hosted on GitHub Pages.
 The goal is to let you check upcoming ETAs at your most-used stops and routes as fast as possible,
 aggregating UChicago shuttle (Passio/UGo) and CTA bus data into one view.
-Config is pasted in from a private notes app (not stored in the repo) so API keys and stop preferences stay off GitHub.
+Config is pasted in from a private notes app (not stored in the repo) so API keys and stop preferences stay off GitHub. API keys go in their own fields on the config screen, so the config JSON itself has no secrets and can be regenerated or shared freely.
 
 ## Disclaimer
 
@@ -18,10 +18,10 @@ I need to consult UChicago shuttles and CTAs to decide which to use for which I 
 ## Architecture
 
 - **Single file:** `index.html` — no build step; `protobuf.min.js` (protobufjs v7, vendored) is the only dependency and is served from the same origin
-- **Config:** JSON pasted into the app on first visit → stored in localStorage under key `transit_cfg`
+- **Config:** JSON pasted into the app on first visit → stored in localStorage under key `transit_cfg`. API keys and the proxy URL are entered in separate fields → stored under `transit_keys` and merged into the config at runtime
 - **Hosting:** GitHub Pages (push `index.html` to repo root, enable Pages)
-- **To update config:** hit "Config" button in the app header, paste new JSON, hit Load
-- **localStorage keys:** `transit_cfg` (full config), `transit_stops` (saved favorites, JSON array of `{id, label}`; `id` is a stop or `stop.route`), `transit_tab` (last active tab index + timestamp, restored on load if < 30 min old)
+- **To update config:** hit the gear button in the app header, paste new JSON, hit Save. The key fields keep their values, so a new config doesn't need them. A pasted config that still contains `cta_api_key`, `metra_api_key` or `cta_proxy_url` fills any empty key field and is saved without them; configs saved before this split are migrated the same way on load
+- **localStorage keys:** `transit_cfg` (config JSON, no keys), `transit_keys` (`cta_api_key`, `metra_api_key`, `cta_proxy_url`), `transit_stops` (saved favorites, JSON array of `{id, label}`; `id` is a stop or `stop.route`), `transit_tab` (last active tab index + timestamp, restored on load if < 30 min old)
 - **Auto-refresh:** fetches on tab switch and every 30 s; pauses automatically when the browser tab is hidden and resumes immediately on visibility
 - **Debug panel:** each tab has a collapsible Debug section at the bottom showing the raw parsed feed data for the last refresh — useful for verifying stop IDs and diagnosing missing arrivals. See [debug-guide.md](debug-guide.md) for annotated examples.
 
@@ -63,7 +63,7 @@ The `stops/` folder has full stop tables (sourced from public GTFS feeds) for ea
 
 ### CTA Bus Tracker — proxied via Cloudflare Worker
 - API: `https://www.ctabustracker.com/bustime/api/v3/getpredictions` (v3: same key as v2; predictions add a `dyn` field. Rows hide buses marked canceled, expressed or invalidated, and those trips don't come back as timetable chips. Stop search uses the direction `id` from `getdirections`. Alerts fall back to v2 `getservicebulletins` if v3 rejects it.)
-- No CORS on the API itself — deploy `worker.js` to Cloudflare Workers (free tier) and set `cta_proxy_url` in config
+- No CORS on the API itself — deploy `worker.js` to Cloudflare Workers (free tier) and enter its URL in the config screen's *Proxy URL* field
 - Requires a free API key from ctabustracker.com
 - JSONP is NOT supported by the CTA API (tested)
 - Official developer guide (PDF): [v3, 2025-04-21](https://www.transitchicago.com/assets/1/6/cta_Bus_Tracker_API_Developer_Guide_and_Documentation_2025-04-21.pdf) · [v2, 2016](https://www.transitchicago.com/assets/1/6/cta_Bus_Tracker_API_Developer_Guide_and_Documentation_20160929.pdf)
@@ -84,9 +84,6 @@ The `stops/` folder has full stop tables (sourced from public GTFS feeds) for ea
 ```json
 {
   "passio_system_id": 1068,
-  "cta_api_key": "YOUR_KEY_HERE",
-  "cta_proxy_url": "https://your-worker.workers.dev",
-  "metra_api_key": "YOUR_METRA_KEY",
   "tabs": [
     {
       "label": "Tab Name",
@@ -111,9 +108,12 @@ The `stops/` folder has full stop tables (sourced from public GTFS feeds) for ea
 }
 ```
 
+API key fields on the config screen (not part of the JSON):
+- **CTA Bus Tracker key** (`cta_api_key`) — free from ctabustracker.com.
+- **Metra key** (`metra_api_key`) — API key for `gtfspublic.metrarr.com`. Free; register at [metra.com/metra-gtfs-api](https://metra.com/metra-gtfs-api). Required only if any tab has a `"source": "metra"` feed.
+- **Proxy URL** (`cta_proxy_url`) — URL of your Cloudflare Worker (see `worker.js`). Falls back to `https://api.allorigins.win/raw` if empty. **Required for Metra** (binary protobuf — allorigins.win may corrupt binary responses).
+
 Optional fields:
-- `cta_proxy_url` — URL of your Cloudflare Worker (see `worker.js`). Falls back to `https://api.allorigins.win/raw` if omitted. **Required for Metra** (binary protobuf — allorigins.win may corrupt binary responses).
-- `metra_api_key` — API key for `gtfspublic.metrarr.com`. Free; register at [metra.com/metra-gtfs-api](https://metra.com/metra-gtfs-api). Required only if any tab has a `"source": "metra"` feed.
 - `lat` / `lon` on a stop — enables vehicle-position ETA for Passio feeds at that stop. A haversine estimate `[N]` appears beside arrivals ≤ 12 min. (Currently non-functional — see Issues.)
 - `routes` on a `cta-alerts` tab — array of CTA route numbers to filter bulletins. Omit to fetch all active bulletins.
 - `source_label` on a `cta-alerts` tab — badge label on each alert card. Defaults to `"CTA"`. Set to `"UGo"` (or anything else) for a future Passio alerts tab.
@@ -158,8 +158,6 @@ Tab types:
 ```json
 {
   "passio_system_id": 1068,
-  "cta_api_key": "YOUR_CTA_KEY",
-  "cta_proxy_url": "https://your-worker.workers.dev",
   "tabs": [
     {
       "label": "To Work",

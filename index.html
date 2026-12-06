@@ -45,6 +45,17 @@
 
     #cfg-err { color: #ff453a; font-size: 13px; display: none; max-width: 480px; }
 
+    #cfg-keys { width: 100%; max-width: 480px; border: none; display: flex; flex-direction: column; gap: 10px; }
+    #cfg-keys legend { font-size: 15px; font-weight: 600; margin-bottom: 4px; }
+    #cfg-keys label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: #98989d; }
+    #cfg-keys input {
+      background: #1c1c1e; border: 1.5px solid #3a3a3c; border-radius: 999px;
+      color: #fff; font-family: 'Menlo', 'Monaco', monospace; font-size: 13px; padding: 10px 14px;
+    }
+    #cfg-keys input:focus { outline: none; border-color: #0a84ff; }
+    #cfg-keys input::placeholder { color: #98989d; }
+    .cfg-sub { font-size: 15px; font-weight: 600; width: 100%; max-width: 480px; }
+
     #legend { width: 100%; max-width: 480px; margin-top: 8px; }
     #legend h2 { font-size: 15px; font-weight: 600; margin-bottom: 10px; }
     #legend dl { display: flex; flex-direction: column; gap: 8px; }
@@ -323,15 +334,24 @@
 <!-- Config screen -->
 <div id="cfg">
   <h1>Transit</h1>
-  <p>Paste your config JSON to get started. It stays in this browser only — nothing leaves this device.</p>
+  <p>Add your API keys and paste your config JSON. Both stay in this browser only — nothing leaves this device.</p>
   <p>More information can be found in <a href="https://github.com/vitorgomateus/uchi-transit">the project repo</a>.</p>
-  <label for="cfg-ta" class="visually-hidden">Config JSON</label>
+  <fieldset id="cfg-keys">
+    <legend>API keys</legend>
+    <label>CTA Bus Tracker key
+      <input id="key-cta" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="cta_api_key"></label>
+    <label>Metra key (optional)
+      <input id="key-metra" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="metra_api_key"></label>
+    <label>Proxy URL (worker.js)
+      <input id="key-proxy" type="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://your-worker.workers.dev"></label>
+  </fieldset>
+  <label for="cfg-ta" class="cfg-sub">Config JSON <span style="font-weight:400;color:#98989d">(no keys needed)</span></label>
   <textarea id="cfg-ta" spellcheck="false"
-    placeholder='{ "passio_system_id": 1068, "cta_api_key": "...", "tabs": [...] }'></textarea>
+    placeholder='{ "passio_system_id": 1068, "tabs": [...] }'></textarea>
   <div id="cfg-err" role="alert"></div>
   <div id="cfg-actions">
     <button id="cfg-cancel" class="secondary-btn" onclick="closeCfgScreen()" hidden>Cancel</button>
-    <button class="primary-btn" onclick="applyConfig()">Load config</button>
+    <button class="primary-btn" onclick="applyConfig()">Save</button>
   </div>
 
   <section id="legend" aria-labelledby="legend-h">
@@ -463,27 +483,56 @@ const ICON_SHUTTLE = `<svg ${_svgA}><path d="M96 128C60.7 128 32 156.7 32 192L32
 const ICON_TRAM    = `<svg ${_svgA}><path d="M128 72C128 58.7 138.7 48 152 48L488 48C501.3 48 512 58.7 512 72L512 104C512 117.3 501.3 128 488 128C474.7 128 464 117.3 464 104L464 96L344 96L344 160L384 160C437 160 480 203 480 256L480 416C480 447.2 465.1 475 442 492.5L506.3 568.5C514.9 578.6 513.6 593.8 503.5 602.3C493.4 610.8 478.2 609.6 469.7 599.5L395.1 511.4C391.5 511.8 387.8 512 384 512L256 512C252.2 512 248.5 511.8 244.9 511.4L170.3 599.5C161.7 609.6 146.6 610.9 136.5 602.3C126.4 593.7 125.1 578.6 133.7 568.5L198 492.5C174.9 475 160 447.2 160 416L160 256C160 203 203 160 256 160L296 160L296 96L176 96L176 104C176 117.3 165.3 128 152 128C138.7 128 128 117.3 128 104L128 72zM256 224C238.3 224 224 238.3 224 256L224 288C224 305.7 238.3 320 256 320L384 320C401.7 320 416 305.7 416 288L416 256C416 238.3 401.7 224 384 224L256 224zM288 416C288 398.3 273.7 384 256 384C238.3 384 224 398.3 224 416C224 433.7 238.3 448 256 448C273.7 448 288 433.7 288 416zM384 448C401.7 448 416 433.7 416 416C416 398.3 401.7 384 384 384C366.3 384 352 398.3 352 416C352 433.7 366.3 448 384 448z"/></svg>`;
 
 // ── Config management ─────────────────────────────────────────────────────────
+// Keys and the proxy URL live in transit_keys, apart from the config JSON in
+// transit_cfg, so a config can be shared or regenerated without them. At runtime
+// they're merged into cfg, so the rest of the code reads cfg.cta_api_key as before.
+const KEY_FIELDS = { cta_api_key: 'key-cta', metra_api_key: 'key-metra', cta_proxy_url: 'key-proxy' };
+
+function loadKeys() {
+  try { return JSON.parse(localStorage.getItem('transit_keys') || '{}'); } catch { return {}; }
+}
+
+// Moves any key fields out of a parsed config into keys (keys already set win).
+function splitKeys(conf, keys) {
+  let moved = false;
+  for (const f of Object.keys(KEY_FIELDS)) {
+    if (!(f in conf)) continue;
+    const v = conf[f];
+    if (v && !/^YOUR_/.test(v) && !keys[f]) keys[f] = v;
+    delete conf[f];
+    moved = true;
+  }
+  return moved;
+}
+
+function withKeys(conf, keys) {
+  const out = { ...conf };
+  for (const f of Object.keys(KEY_FIELDS)) if (keys[f]) out[f] = keys[f];
+  return out;
+}
+
 function applyConfig() {
   const raw = document.getElementById('cfg-ta').value.trim();
   const err = document.getElementById('cfg-err');
   err.style.display = 'none';
+  const fail = msg => { err.textContent = msg; err.style.display = 'block'; };
 
   let parsed;
   try { parsed = JSON.parse(raw); }
-  catch (e) {
-    err.textContent = 'JSON error: ' + e.message;
-    err.style.display = 'block';
-    return;
-  }
+  catch (e) { return fail('JSON error: ' + e.message); }
+  if (!Array.isArray(parsed.tabs)) return fail('Config must have a "tabs" array.');
 
-  if (!Array.isArray(parsed.tabs)) {
-    err.textContent = 'Config must have a "tabs" array.';
-    err.style.display = 'block';
-    return;
+  const keys = {};
+  for (const [f, id] of Object.entries(KEY_FIELDS)) {
+    const v = document.getElementById(id).value.trim();
+    if (v) keys[f] = v;
   }
+  // A pasted config that still has keys in it: use them for empty fields, then drop them
+  splitKeys(parsed, keys);
 
-  localStorage.setItem('transit_cfg', raw);
-  cfg = parsed;
+  localStorage.setItem('transit_keys', JSON.stringify(keys));
+  localStorage.setItem('transit_cfg', JSON.stringify(parsed, null, 2));
+  cfg = withKeys(parsed, keys);
   startApp();
 }
 
@@ -494,6 +543,8 @@ function showCfgScreen() {
   document.getElementById('cfg').style.display  = 'flex';
   const saved = localStorage.getItem('transit_cfg');
   if (saved) document.getElementById('cfg-ta').value = saved;
+  const keys = loadKeys();
+  for (const [f, id] of Object.entries(KEY_FIELDS)) document.getElementById(id).value = keys[f] || '';
   document.getElementById('cfg-err').style.display = 'none';
   document.getElementById('cfg-cancel').hidden = !cfg; // first run: nothing to go back to
 }
@@ -741,10 +792,10 @@ async function fetchPassioVehicles() {
 // ── Metra Electric GTFS-RT ────────────────────────────────────────────────────
 async function fetchMetraFeed() {
   if (!cfg.metra_api_key || cfg.metra_api_key === 'YOUR_KEY_HERE') {
-    throw new Error('No Metra API key — add metra_api_key to your config');
+    throw new Error('No Metra API key — add it under API keys in the config screen');
   }
   if (!cfg.cta_proxy_url) {
-    throw new Error('Metra requires a CORS proxy — add cta_proxy_url (worker.js) to your config');
+    throw new Error('Metra requires a CORS proxy — add the Proxy URL (worker.js) in the config screen');
   }
   const target = `https://gtfspublic.metrarr.com/gtfs/public/tripupdates?api_token=${encodeURIComponent(cfg.metra_api_key)}`;
   const res = await fetch(ctaProxy() + encodeURIComponent(target));
@@ -1091,7 +1142,7 @@ function ctaArrivals(preds) {
 // rate limit) fails the whole batch.
 async function fetchCTABatch(stopIds, routes) {
   if (!cfg.cta_api_key || cfg.cta_api_key === 'YOUR_KEY_HERE') {
-    throw new Error('No CTA API key — add one to your config');
+    throw new Error('No CTA API key — add it under API keys in the config screen');
   }
 
   const stops  = Array.isArray(stopIds) ? stopIds : [stopIds];
@@ -1190,7 +1241,7 @@ function buildScheduleDebug(sched, items) {
 // Returns [] when the stop exists but nothing is running (e.g. X4 outside rush hour)
 async function fetchCTARaw(stopId, route) {
   if (!cfg.cta_api_key || cfg.cta_api_key === 'YOUR_KEY_HERE') {
-    throw new Error('No CTA API key — add one to your config');
+    throw new Error('No CTA API key — add it under API keys in the config screen');
   }
 
   const params = new URLSearchParams({ key: cfg.cta_api_key, stpid: String(stopId), top: '50', format: 'json' });
@@ -1216,7 +1267,7 @@ function esc(s) {
 
 async function ctaApi(endpoint, params) {
   if (!cfg.cta_api_key || cfg.cta_api_key === 'YOUR_KEY_HERE')
-    throw new Error('No CTA API key — add one to your config');
+    throw new Error('No CTA API key — add it under API keys in the config screen');
   const url = CTA_API + endpoint + '?' +
     new URLSearchParams({ key: cfg.cta_api_key, format: 'json', ...params });
   const res = await fetch(ctaProxy() + encodeURIComponent(url));
@@ -1228,7 +1279,7 @@ async function ctaApi(endpoint, params) {
 
 async function fetchCTAAlerts(routes) {
   if (!cfg.cta_api_key || cfg.cta_api_key === 'YOUR_KEY_HERE') {
-    throw new Error('No CTA API key — add one to your config');
+    throw new Error('No CTA API key — add it under API keys in the config screen');
   }
   const params = new URLSearchParams({ key: cfg.cta_api_key, format: 'json' });
   if (routes?.length) params.set('rt', routes.join(','));
@@ -1778,7 +1829,13 @@ if (window.visualViewport) {
 try {
   const saved = localStorage.getItem('transit_cfg');
   if (saved) {
-    cfg = JSON.parse(saved);
+    const conf = JSON.parse(saved), keys = loadKeys();
+    // One-time migration: configs saved before transit_keys had the keys inline
+    if (splitKeys(conf, keys)) {
+      localStorage.setItem('transit_keys', JSON.stringify(keys));
+      localStorage.setItem('transit_cfg', JSON.stringify(conf, null, 2));
+    }
+    cfg = withKeys(conf, keys);
     startApp();
   }
 } catch {

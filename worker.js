@@ -1,7 +1,7 @@
 // Cloudflare Worker — drop-in CORS proxy for uchi-transit
 // Deploy at: https://dash.cloudflare.com → Workers & Pages → Create Worker
-// After deploying, add  "cta_proxy_url": "https://your-worker.workers.dev"
-// to your config.json (the part with your CTA API key and stops).
+// After deploying, enter https://your-worker.workers.dev in the app's config
+// screen, in the Proxy URL field under API keys.
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
