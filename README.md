@@ -62,22 +62,22 @@ The `stops/` folder has full stop tables (sourced from public GTFS feeds) for ea
 - Stop IDs: see [stops/metra-electric.md](stops/metra-electric.md)
 
 ### CTA Bus Tracker — proxied via Cloudflare Worker
-- API: `https://www.ctabustracker.com/bustime/api/v2/getpredictions`
+- API: `https://www.ctabustracker.com/bustime/api/v3/getpredictions` (v3: same key as v2; predictions add a `dyn` field. Rows hide buses marked canceled, expressed or invalidated, and those trips don't come back as timetable chips. Stop search uses the direction `id` from `getdirections`. Alerts fall back to v2 `getservicebulletins` if v3 rejects it.)
 - No CORS on the API itself — deploy `worker.js` to Cloudflare Workers (free tier) and set `cta_proxy_url` in config
 - Requires a free API key from ctabustracker.com
 - JSONP is NOT supported by the CTA API (tested)
-- Official developer guide (PDF): [cta_Bus_Tracker_API_Developer_Guide_and_Documentation_20160929.pdf](https://www.transitchicago.com/assets/1/6/cta_Bus_Tracker_API_Developer_Guide_and_Documentation_20160929.pdf)
+- Official developer guide (PDF): [v3, 2025-04-21](https://www.transitchicago.com/assets/1/6/cta_Bus_Tracker_API_Developer_Guide_and_Documentation_2025-04-21.pdf) · [v2, 2016](https://www.transitchicago.com/assets/1/6/cta_Bus_Tracker_API_Developer_Guide_and_Documentation_20160929.pdf)
 - **Unlike Passio's GTFS-RT feed, the CTA API is stop-centric:** `getpredictions` answers "what are the next arrivals at this stop?" directly, regardless of where in a route the vehicle currently is. Passio's GTFS-RT is trip-centric: it returns the remaining future stops for currently-running trips, so a stop that is early in a loop route may show no ETAs if all active vehicles have already passed it.
 
 ### CTA timetable — `schedules.json`
-- Bus Tracker only predicts a bus once its trip has started, so a peak-only route like 192 shows nothing until a few minutes before a bus arrives. For routes listed in `schedules.json`, rows fill their remaining slots with today's timetable. A scheduled time is shown as a clock time in a purple, dash-outlined chip (e.g. `4:11 PM`; `#bf5af2` on its 15% tint is 5.2:1), and drops out once a live prediction covers that trip (matched by trip ID, or within 3 min).
-- Built from CTA's static GTFS ([google_transit.zip](https://www.transitchicago.com/downloads/sch_data/google_transit.zip), ~70 MB, too big to fetch in the browser) by `tools/build-schedules.py`. Each feed only covers a few months, so rebuild it when the Debug block's *Schedule* section shows a `warning`:
+- Bus Tracker only predicts a bus once its trip has started, so a peak-only route like 192 shows nothing until a few minutes before a bus arrives. For routes listed in `schedules.json`, rows fill their remaining slots with today's timetable. A scheduled time is shown as a clock time in a purple, dash-outlined chip (e.g. `4:11 PM`; `#bf5af2` on its 15% tint is 5.2:1), and drops out once a live prediction covers that trip (matched by trip ID, or within 3 min). A bus CTA marks as canceled also removes its timetable time, so a canceled trip doesn't show as scheduled.
+- Built from CTA's static GTFS ([google_transit.zip](https://www.transitchicago.com/downloads/sch_data/google_transit.zip), ~70 MB, too big to fetch in the browser) by `tools/build-schedules.py`. Each feed only covers a few months, so the [Rebuild CTA schedules](.github/workflows/rebuild-schedules.yml) GitHub Action rebuilds it every Monday and commits it when the timetable changed (run it by hand from the Actions tab). To rebuild locally, e.g. when the Debug block's *Schedule* section shows a `warning`:
 
   ```bash
   python tools/build-schedules.py 192
   ```
 
-  Pass more routes to include them (e.g. `192 X4`). Holidays come from `calendar_dates.txt`. If a feed has a `direction`, only trips in that direction are shown.
+  Pass more routes to include them (e.g. `192 X4`), and add them to the workflow's command too. Holidays come from `calendar_dates.txt`. If a feed has a `direction`, only trips in that direction are shown.
 
 ## Config JSON format
 
@@ -229,9 +229,14 @@ Tab types:
 - **Passio vehiclePositions endpoint returns undecodable binary** — the endpoint responds with 1165 bytes of binary with no `Content-Type`, which fails GTFS-RT protobuf decoding. Root cause unknown; may be a different binary format or a Passio server misconfiguration. The bracketed position-based ETA (`[N]`) feature is wired up but non-functional until this is resolved.
 - **No-service dash contrast** — the `—` shown for a route with no service (`.no-arr`, `#3a3a3c` on `#000`) is 1.85:1. Screen readers get "No service" from visually-hidden text, but the visible glyph is below the WCAG 1.4.3 text threshold.
 
+- **CTA alerts on Bus Tracker v3 untested with a real key** — v3's guide doesn't document `getservicebulletins`, so the app falls back to v2 when v3 answers *Unsupported function*. v3 may also require `rt` or `stpid`, so a `cta-alerts` tab without `routes` might now show an error instead of all alerts. Check the alerts tab after deploying.
+
 - **Timetable trip matching unconfirmed** — the app assumes Bus Tracker's `tatripid` equals GTFS `schd_trip_id` and falls back to "within 3 min" when it doesn't. Check the CTA and Schedule debug sections the next time a 192 is live.
 
 ### Resolved
+
+- **Canceled CTA buses shown as arriving** — Bus Tracker v2 has no cancellation data. Fixed: moved to v3 (same key), whose predictions carry `dyn`. Rows and stop cards hide buses marked canceled, expressed (drop-off only) or invalidated, and their trips don't come back as timetable times. Stop search uses v3's direction `id`.
+- **Route 192 showing one ETA or none (Dec 2026)** — `schedules.json` covered service only through Nov 30, so the timetable fallback was empty and only live predictions (about 30 min ahead) showed. Fixed: rebuilt the file, and a weekly GitHub Action now rebuilds it. `tools/build-schedules.py` also sends a User-Agent, since CTA's server returns 403 to urllib's default.
 
 - **Accessibility pass (WCAG 2.0 AA)**:
   - **Pinch zoom:** removed `maximum-scale=1` from the viewport meta (1.4.4).

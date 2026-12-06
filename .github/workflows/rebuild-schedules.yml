@@ -1,0 +1,45 @@
+# Rebuilds schedules.json from CTA's static GTFS feed and commits it when it changes.
+# CTA publishes a new feed every few weeks and each one only covers a few months, so a
+# stale file silently empties the timetable fallback (e.g. route 192).
+name: Rebuild CTA schedules
+
+on:
+  schedule:
+    - cron: '17 11 * * 1'   # Mondays 11:17 UTC (early morning in Chicago)
+  workflow_dispatch:         # "Run workflow" button in the Actions tab
+
+permissions:
+  contents: write
+
+concurrency:
+  group: rebuild-schedules
+  cancel-in-progress: false
+
+jobs:
+  rebuild:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # Keep the route list in sync with the routes you want timetables for
+      - name: Build schedules.json
+        run: python tools/build-schedules.py 192
+
+      # The file stores the build date, so only commit when the timetable itself changed
+      - name: Commit if the timetable changed
+        run: |
+          strip='import json,sys; d=json.load(sys.stdin); d.pop("generated",None); print(json.dumps(d,sort_keys=True))'
+          if [ "$(git show HEAD:schedules.json | python -c "$strip")" = "$(python -c "$strip" < schedules.json)" ]; then
+            echo "Timetable unchanged."
+            exit 0
+          fi
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add schedules.json
+          git commit -m "Rebuild schedules.json from CTA GTFS"
+          git push

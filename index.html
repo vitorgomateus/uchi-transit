@@ -1063,10 +1063,28 @@ async function loadStop(id, focusSel) {
 }
 
 // ── CTA via CORS proxy ────────────────────────────────────────────────────────
-const CTA_BASE   = 'https://www.ctabustracker.com/bustime/api/v2/getpredictions';
+// Bus Tracker v3: same key and responses as v2, plus `dyn` (Disruption Management) on predictions
+const CTA_API    = 'https://www.ctabustracker.com/bustime/api/v3/';
+const CTA_BASE   = CTA_API + 'getpredictions';
 const ctaProxy   = () => (cfg?.cta_proxy_url ?? 'https://api.allorigins.win/raw') + '?url=';
 // API messages meaning "no vehicles right now" — collapse the card, not a red error
 const CTA_NO_SVC = new Set(['No service scheduled', 'No arrival times', 'No actual times']);
+// dyn values for a bus that won't pick you up: 1 canceled, 4 expressed (drop-off only),
+// 16/17 invalidated, 18 canceled (dynamically created trip)
+const CTA_DYN_SKIP = new Set([1, 4, 16, 17, 18]);
+
+// Splits predictions into arrivals to show and ones CTA marked as not stopping. The
+// skipped ones still claim their timetable slot so a canceled trip doesn't reappear as a
+// scheduled time.
+function ctaArrivals(preds) {
+  const live = [], skipped = [];
+  for (const p of preds) {
+    const m = p.prdctdn === 'DUE' ? 0 : parseInt(p.prdctdn, 10);
+    if (isNaN(m)) continue;
+    (CTA_DYN_SKIP.has(Number(p.dyn)) ? skipped : live).push({ m, tripId: p.tatripid });
+  }
+  return { live, skipped };
+}
 
 // Returns {preds, errors}. errors carry stpid/rt when they concern one stop or route
 // (e.g. a route that doesn't serve the stop); only an error naming neither (bad key,
@@ -1146,9 +1164,10 @@ function scheduledArrivals(sched, route, stopId, direction) {
 
 // Live predictions first claim their trips; timetable entries fill the rest. A
 // timetable entry is dropped when a live bus has its trip ID or is within 3 min of it.
-function withSchedule(live, sched, route, stopId, direction, max = 3) {
+// skipped: predictions CTA marked canceled/expressed; they claim timetable slots but aren't shown.
+function withSchedule(live, sched, route, stopId, direction, max = 3, skipped = []) {
   const extra = scheduledArrivals(sched, route, stopId, direction).filter(s =>
-    !live.some(l => (l.tripId && String(l.tripId) === String(s.tripId)) || Math.abs(l.m - s.m) <= 3));
+    ![...live, ...skipped].some(l => (l.tripId && String(l.tripId) === String(s.tripId)) || Math.abs(l.m - s.m) <= 3));
   return [...live, ...extra].sort((a, b) => a.m - b.m).slice(0, max);
 }
 
@@ -1198,7 +1217,7 @@ function esc(s) {
 async function ctaApi(endpoint, params) {
   if (!cfg.cta_api_key || cfg.cta_api_key === 'YOUR_KEY_HERE')
     throw new Error('No CTA API key — add one to your config');
-  const url = 'https://www.ctabustracker.com/bustime/api/v2/' + endpoint + '?' +
+  const url = CTA_API + endpoint + '?' +
     new URLSearchParams({ key: cfg.cta_api_key, format: 'json', ...params });
   const res = await fetch(ctaProxy() + encodeURIComponent(url));
   if (!res.ok) throw new Error('CTA HTTP ' + res.status);
@@ -1211,13 +1230,17 @@ async function fetchCTAAlerts(routes) {
   if (!cfg.cta_api_key || cfg.cta_api_key === 'YOUR_KEY_HERE') {
     throw new Error('No CTA API key — add one to your config');
   }
-  const CTA_ALERTS = 'https://www.ctabustracker.com/bustime/api/v2/getservicebulletins';
   const params = new URLSearchParams({ key: cfg.cta_api_key, format: 'json' });
   if (routes?.length) params.set('rt', routes.join(','));
-  const res = await fetch(ctaProxy() + encodeURIComponent(`${CTA_ALERTS}?${params}`));
-  if (!res.ok) throw new Error('CTA alerts HTTP ' + res.status);
-  const data = await res.json();
-  const btr  = data?.['bustime-response'];
+  // The v3 guide doesn't document getservicebulletins; fall back to v2 if v3 rejects it
+  const get = async base => {
+    const res = await fetch(ctaProxy() + encodeURIComponent(`${base}getservicebulletins?${params}`));
+    if (!res.ok) throw new Error('CTA alerts HTTP ' + res.status);
+    return (await res.json())?.['bustime-response'];
+  };
+  let btr = await get(CTA_API);
+  if (btr?.error?.some(e => /unsupported (function|version)/i.test(e.msg || '')))
+    btr = await get('https://www.ctabustracker.com/bustime/api/v2/');
   if (btr?.error?.length && !btr?.sb?.length) throw new Error(btr.error[0]?.msg || 'CTA error');
   return btr?.sb || [];
 }
@@ -1412,11 +1435,9 @@ async function doRefresh(manual = false) {
         if (ctaFetchErr) throw ctaFetchErr;
         const rowErr = ctaRowError(ctaErrors, feed.stop_id, feed.route);
         if (rowErr) throw new Error(`Stop ${feed.stop_id}, route ${feed.route}: ${rowErr}`);
-        const live = ctaAllPreds
-          .filter(p => String(p.stpid) === String(feed.stop_id) && String(p.rt) === String(feed.route))
-          .map(p => ({ m: p.prdctdn === 'DUE' ? 0 : parseInt(p.prdctdn, 10), tripId: p.tatripid }))
-          .filter(a => !isNaN(a.m));
-        setRowArrivals(idx, withSchedule(live, schedules, feed.route, feed.stop_id, feed.direction)
+        const { live, skipped } = ctaArrivals(ctaAllPreds
+          .filter(p => String(p.stpid) === String(feed.stop_id) && String(p.rt) === String(feed.route)));
+        setRowArrivals(idx, withSchedule(live, schedules, feed.route, feed.stop_id, feed.direction, 3, skipped)
           .map(a => ({ m: a.m, approx: null, sched: a.sched })));
       } else if (feed.source === 'metra') {
         if (metraErr) throw new Error(metraErr);
@@ -1533,16 +1554,18 @@ function renderStopCard(res, stop, line, preds, sched) {
   const label = line ? `${name} · ${line}` : name;
 
   const byRoute = {};
-  if (line) byRoute[line] = { rt: line, des: '', dir: '', arrivals: [] };
+  if (line) byRoute[line] = { rt: line, des: '', dir: '', preds: [] };
   for (const p of preds) {
-    const r = byRoute[p.rt] ??= { rt: p.rt, des: '', dir: '', arrivals: [] };
+    const r = byRoute[p.rt] ??= { rt: p.rt, des: '', dir: '', preds: [] };
     r.des ||= p.des;
     r.dir ||= p.rtdir;
-    const m = p.prdctdn === 'DUE' ? 0 : parseInt(p.prdctdn, 10);
-    if (!isNaN(m)) r.arrivals.push({ m, tripId: p.tatripid });
+    r.preds.push(p);
   }
   const routes = Object.values(byRoute);
-  for (const r of routes) r.arrivals = withSchedule(r.arrivals, sched, r.rt, stop, r.dir);
+  for (const r of routes) {
+    const { live, skipped } = ctaArrivals(r.preds);
+    r.arrivals = withSchedule(live, sched, r.rt, stop, r.dir, 3, skipped);
+  }
 
   const rowsHtml = routes.map(r => {
     const rt    = esc(r.rt);
@@ -1624,9 +1647,11 @@ async function searchRoute(route, { silent = false } = {}) {
       if (!dirs.length) throw new Error('No directions found for route ' + r);
       _routeCacheSet('dirs:' + r, dirs);
     }
-    dirRow.innerHTML = dirs.map(d =>
-      `<button class="dir-pill" aria-pressed="false" onclick="selectDir('${esc(r)}','${esc(d.dir)}')">${esc(d.dir)}</button>`
-    ).join('');
+    // v3 gives {id, name}: getstops needs the id, the pill shows the name
+    dirRow.innerHTML = dirs.map(d => {
+      const id = d.id ?? d.dir, name = d.name ?? id;
+      return `<button class="dir-pill" aria-pressed="false" data-dir="${esc(id)}" onclick="selectDir('${esc(r)}','${esc(id)}')">${esc(name)}</button>`;
+    }).join('');
     dirRow.hidden = false;
     return true;
   } catch (e) {
@@ -1640,7 +1665,7 @@ async function searchRoute(route, { silent = false } = {}) {
 
 async function selectDir(route, dir) {
   document.querySelectorAll('.dir-pill').forEach(b => {
-    const on = b.textContent.trim() === dir;
+    const on = b.dataset.dir === dir;
     b.classList.toggle('active', on);
     b.setAttribute('aria-pressed', String(on));
   });

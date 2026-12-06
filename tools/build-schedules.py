@@ -32,7 +32,9 @@ def main():
         zf = zipfile.ZipFile(args.zip)
     else:
         print('Downloading', GTFS_URL, file=sys.stderr)
-        with urllib.request.urlopen(GTFS_URL) as res:
+        # CTA's server returns 403 to urllib's default User-Agent
+        req = urllib.request.Request(GTFS_URL, headers={'User-Agent': 'uchi-transit-schedule-builder'})
+        with urllib.request.urlopen(req) as res:
             zf = zipfile.ZipFile(io.BytesIO(res.read()))
 
     routes = set(args.routes)
